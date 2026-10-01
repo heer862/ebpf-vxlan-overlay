@@ -1,4 +1,4 @@
-# ebpf-vxlan-overlay
+ HEAD
 
 # Network Namespace and Bridge Implementation Lab
 
@@ -16,9 +16,5 @@ To scale the network to three virtual hosts (`a`, `b`, and `c`), we deployed a c
 
 ## 📋 2. Shell Logs & Verification
 Below are the actual validation logs from the successful communication tests:
-
-
-## 📸 4. Screenshots
-*(Visual captures of the active topology states are stored inside the `/docs` directory)*
 
 
