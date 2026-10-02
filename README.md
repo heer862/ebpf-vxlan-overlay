@@ -27,23 +27,8 @@ The setup contains:
 
 ## Topology
 
-```text
-tenant1                                      tenant2
-192.168.100.1                               192.168.100.2
-     |                                            |
-   t1-eth                                       t2-eth
-     |                                            |
-   h1-t1                                        h2-t2
-     |                                            |
-    br0                                          br0
-     |                                            |
- vxlan100                                      vxlan100
-     |                                            |
-    h1-u ====================================== h2-u
- 10.0.0.1                                      10.0.0.2
 
-                     UNDERLAY
-```
+(screenshots/task1-vxlan-underlay/flowchart.png)
 
 The `10.0.0.x` addresses form the **underlay**, while `192.168.100.x` addresses belong to the **overlay**.
 
