@@ -3,9 +3,8 @@
 
 This repository documents the implementation process for isolating network environments using Linux network namespaces (`netns`), virtual Ethernet cables (`veth`),  and software switches (`bridges`).
 
-## 1. Implementation Process
 
-### Part A(Just Basic before task1): Virtual Bridge Switch Environment
+### Task 0(Just Basics before task1): Virtual Bridge Switch Environment
 To scale the network to three virtual hosts (`a`, `b`, and `c`), we deployed a central Layer 2 bridge switch (`br0`) inside a utility namespace (`sw`).
 * Created a software bridge using `ip link add br0 type bridge`.
 * Hooked up all virtual host endpoints to the bridge ports using `master br0`.
