@@ -483,7 +483,7 @@ The attached filter can be verified using:
 ```bash
 sudo ip netns exec host1 tc filter show dev h1-t1 ingress
 ```
-![output on terminal](./part2/task2-ebpf/tc-filter-show.png)
+![output on terminal](./screenshots/task2-ebpf/tc-filter-show.png)
 
 This output means that an eBPF program firewall named tenant_filter is successfully attached to the incoming (ingress) path of your network interface and is currently active
 
