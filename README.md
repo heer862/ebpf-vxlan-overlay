@@ -564,15 +564,7 @@ S_PASSED   -> packets allowed
 
 **Screenshot — Initial statistics**
 
-> Add screenshot showing the statistics map before generating test traffic.
-
-Suggested filename:
-
-```text
-screenshots/02-initial-stats.png
-```
-
----
+![initially](part2/initial.png)
 
 # 13. Connectivity Demonstration
 
