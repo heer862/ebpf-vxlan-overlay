@@ -450,8 +450,7 @@ clsact is a special, non-queueing qdisc. It was invented just to give tools (lik
 The TC `clsact` qdisc is installed on `h1-t1` inside `host1`:
 
 ```bash
-sudo ip netns exec host1 \
-    tc qdisc replace dev h1-t1 clsact
+sudo ip netns exec host1 exec tc qdisc replace dev h1-t1 clsact
 ```
 
 This creates the ingress/egress TC hook infrastructure.
@@ -459,9 +458,7 @@ This creates the ingress/egress TC hook infrastructure.
 The eBPF program is then attached to the ingress hook:
 
 ```bash
-sudo ip netns exec host1 \
-    tc filter replace dev veth-t1 ingress bpf da \
-    obj filter.bpf.o sec tc
+sudo ip netns exec host1 exec tc filter replace dev veth-t1 ingress bpf da obj filter.bpf.o sec tc
 ```
 
 ### Important
@@ -483,8 +480,7 @@ Section   : tc
 The attached filter can be verified using:
 
 ```bash
-sudo ip netns exec host1 \
-    tc filter show dev h1-t1 ingress
+sudo ip netns exec host1 tc filter show dev h1-t1 ingress
 ```
 [output on terminal](task2-ebpf/Screenshot from 2026-10-05 02-04-08)
 
@@ -504,10 +500,7 @@ Destination Port : 8080
 The map is updated using:
 
 ```bash
-sudo ip netns exec host1 \
-    bpftool map update name config_map \
-    key hex 00 00 00 00 \
-    value hex c0 a8 64 02 1f 90 00 00
+sudo ip netns exec host1 bpftool map update name config_map key hex 00 00 00 00 value hex c0 a8 64 02 1f 90 00 00
 ```
 
 ### Policy encoding
@@ -555,8 +548,7 @@ __u16 pad;
 The statistics map can be inspected using:
 
 ```bash
-sudo ip netns exec host1 \
-    bpftool map dump name stats
+sudo ip netns exec host1 bpftool map dump name stats
 ```
 
 The counters are updated whenever packets traverse the eBPF program.
