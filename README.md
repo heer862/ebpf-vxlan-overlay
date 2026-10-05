@@ -28,7 +28,7 @@ The setup contains:
 ## Topology
 
 
-[Working Flowchart of TASK 1](screenshots/task1-vxlan-underlay/flowchart.png)
+![Working Flowchart of TASK 1](screenshots/task1-vxlan-underlay/flowchart.png)
 
 The `10.0.0.x` addresses form the **underlay**, while `192.168.100.x` addresses belong to the **overlay**.
 
