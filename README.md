@@ -565,7 +565,7 @@ S_PASSED   -> packets allowed
 
 **Screenshot — Initial statistics**
 
-![initially](part2/initial.png)
+![initially](./screenshots/task2-ebpf/initial.png)
 
 # 13. Connectivity Demonstration
 
