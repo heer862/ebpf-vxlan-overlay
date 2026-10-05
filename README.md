@@ -28,7 +28,7 @@ The setup contains:
 ## Topology
 
 
-(screenshots/task1-vxlan-underlay/flowchart.png)
+[Working Flowchart of TASK 1](screenshots/task1-vxlan-underlay/flowchart.png)
 
 The `10.0.0.x` addresses form the **underlay**, while `192.168.100.x` addresses belong to the **overlay**.
 
@@ -174,6 +174,610 @@ Overlay:
 The tenant traffic is encapsulated using VXLAN and transported across the IP underlay.
 
 ---
+## TASK 2:
+# eBPF TCP Tenant Filter with TC
+
+An eBPF-based packet filtering implementation using the **Linux Traffic Control (TC)** subsystem.
+
+The project attaches an eBPF program to the **`h1-t1` interface (`veth-t1`) inside the `host1` network namespace**. The program inspects Ethernet, IPv4, and TCP headers, maintains packet statistics using BPF maps, and dynamically blocks traffic matching a configured **destination IP address and TCP destination port**.
+
+The implementation demonstrates:
+
+* eBPF program compilation and loading
+* TC ingress attachment
+* Packet inspection using eBPF
+* BPF ARRAY maps for configuration and statistics
+* Dynamic filtering policy
+* Packet counters
+* Successful connectivity for allowed traffic
+* Dropped connectivity for blocked traffic
+
+---
+
+### Attachment point
+
+The eBPF program is attached specifically at:
+
+```text
+host1 namespace --> h1-t1 --> ingress TC hook --> filter.bpf.o --> tenant_filter()
+```
+
+This means packets entering `host1` through `h1-t1` are inspected by the eBPF program.
+
+---
+
+# 2. Files
+
+### `filter.bpf.c`
+
+Contains the eBPF packet-filtering program.
+
+### `filter.bpf.o`
+
+Compiled eBPF object (using clang) loaded by the TC subsystem.
+
+---
+
+# 3. eBPF Program Overview
+
+The main function is:
+
+```c
+SEC("tc")
+int tenant_filter(struct __sk_buff *skb)
+```
+
+The program follows this processing pipeline:
+[flow of questions asked](part2/Tenant Network Connectivity-2026-10-04-230907.png)
+---
+
+# 4. Packet Statistics
+
+The program maintains four counters using a BPF ARRAY map.
+
+```c
+enum {S_TOTAL,S_TCP,S_DROPPED,S_PASSED,S_MAX };
+```
+
+The counters represent:
+
+| Counter     | Meaning                                    |
+| ----------- | ------------------------------------------ |
+| `S_TOTAL`   | Total packets observed by the eBPF program |
+| `S_TCP`     | IPv4 TCP packets inspected                 |
+| `S_DROPPED` | Packets dropped by the filtering policy    |
+| `S_PASSED`  | Packets allowed through                    |
+
+The counters are stored in:
+
+```c
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(max_entries, S_MAX);
+    __type(key, __u32);
+    __type(value, __u64);
+} stats SEC(".maps");
+```
+
+The helper function:
+
+```c
+static __always_inline void bump(__u32 k)
+{
+    __u64 *v = bpf_map_lookup_elem(&stats, &k);
+
+    if (v)
+        __sync_fetch_and_add(v, 1);
+}
+```
+
+looks up the corresponding counter and atomically increments it.
+
+This allows packet statistics to be collected directly inside the kernel without maintaining userspace state.
+
+---
+
+# 5. Dynamic Filtering Configuration
+
+The filtering policy is stored in another BPF ARRAY map:
+
+```c
+struct config {
+    __u32 blocked_ip;
+    __u16 blocked_port;
+    __u16 pad;
+};
+```
+
+The map is defined as:
+
+```c
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(max_entries, 1);
+    __type(key, __u32);
+    __type(value, struct config);
+} config_map SEC(".maps");
+```
+
+The map contains a single configuration entry at key `0`.
+
+The policy supports:
+
+```text
+blocked_ip
+blocked_port
+```
+
+A packet is dropped when its destination matches the configured policy.
+
+---
+
+# 6. Packet Parsing
+
+The program obtains packet boundaries from the `__sk_buff` structure:
+
+```c
+void *data = (void *)(long)skb->data;
+void *end = (void *)(long)skb->data_end;
+```
+
+Every header access is bounds-checked before dereferencing it.(**EBPF VERIFIER**)
+
+### Ethernet validation
+
+```c
+struct ethhdr *eth = data;
+
+if ((void *)(eth + 1) > end)
+    return TC_ACT_OK;
+```
+
+The program then checks whether the packet contains IPv4:
+
+```c
+if (eth->h_proto != bpf_htons(ETH_P_IP))
+    return TC_ACT_OK;
+```
+
+Non-IPv4 packets are allowed through.
+
+### IPv4 validation
+
+```c
+struct iphdr *ip = (void *)(eth + 1);
+
+if ((void *)(ip + 1) > end)
+    return TC_ACT_OK;
+```
+
+The protocol field is checked:
+
+```c
+if (ip->protocol != IPPROTO_TCP)
+    return TC_ACT_OK;
+```
+
+Therefore, only TCP packets continue to the filtering stage.
+
+### TCP header
+
+The IPv4 header length is used to locate the TCP header:
+
+```c
+if (ip->ihl < 5 || ip->ihl > 15)
+    return TC_ACT_OK;
+
+struct tcphdr *tcp = (void *)ip + ip->ihl * 4;
+```
+
+The TCP header is then bounds-checked:
+
+```c
+if ((void *)(tcp + 1) > end)
+    return TC_ACT_OK;
+```
+
+---
+
+# 7. Filtering Logic
+
+The configuration is retrieved from the BPF map:
+
+```c
+__u32 zero = 0;
+struct config *c = bpf_map_lookup_elem(&config_map, &zero);
+```
+
+The filtering condition is:
+
+```c
+if ((c->blocked_ip || c->blocked_port) &&
+    (!c->blocked_ip || ip->daddr == c->blocked_ip) &&
+    (!c->blocked_port || tcp->dest == c->blocked_port)) {
+```
+
+This allows either field to act as a wildcard.
+
+For example:
+
+| Configuration | Effect                                  |
+| ------------- | --------------------------------------- |
+| IP + port     | Block only that destination IP and port |
+| IP only       | Block traffic to that IP                |
+| Port only     | Block TCP traffic to that port          |
+| Neither       | No filtering                            |
+
+When the packet matches:
+
+```c
+bump(S_DROPPED);
+return TC_ACT_SHOT;
+```
+
+`TC_ACT_SHOT` causes the packet to be dropped.
+
+Otherwise:
+
+```c
+bump(S_PASSED);
+return TC_ACT_OK;
+```
+
+allows the packet to continue normally.
+
+---
+
+# 8. Compilation
+
+The eBPF program is compiled using Clang with BPF target support.
+
+```bash
+clang -O2 -g -target bpf \-I/usr/include/$(uname -m)-linux-gnu \ -c filter.bpf.c \ -o filter.bpf.o
+```
+                                  
+The resulting object file is:
+
+```text
+filter.bpf.o
+```
+
+---
+
+# 9. Creating the TC Hook
+{A qdisc (Queuing Discipline) is the traffic manager inside the Linux kernel that controls how network packets are queued, delayed, shaped, or dropped on a network interface
+clsact is a special, non-queueing qdisc. It was invented just to give tools (like eBPF or simple filters) a high-speed checkpoint to look at incoming and outgoing packets without messing with actual packet queues or causing delays.}
+The TC `clsact` qdisc is installed on `h1-t1` inside `host1`:
+
+```bash
+sudo ip netns exec host1 \
+    tc qdisc replace dev h1-t1 clsact
+```
+
+This creates the ingress/egress TC hook infrastructure.
+
+The eBPF program is then attached to the ingress hook:
+
+```bash
+sudo ip netns exec host1 \
+    tc filter replace dev veth-t1 ingress bpf da \
+    obj filter.bpf.o sec tc
+```
+
+### Important
+
+The attachment is:
+
+```text
+Namespace : host1
+Interface : veth-t1
+Hook      : ingress
+Program   : tenant_filter()
+Section   : tc
+```
+
+---
+
+# 10. Verifying the Attachment
+
+The attached filter can be verified using:
+
+```bash
+sudo ip netns exec host1 \
+    tc filter show dev h1-t1 ingress
+```
+[output on terminal](task2-ebpf/Screenshot from 2026-10-05 02-04-08)
+
+This output means that an eBPF program firewall named tenant_filter is successfully attached to the incoming (ingress) path of your network interface and is currently active
+
+# 11. Loading the Filtering Policy
+
+The policy is pushed into `config_map` using `bpftool`.
+
+The configured policy blocks:
+
+```text
+Destination IP   : 192.168.100.2
+Destination Port : 8080
+```
+
+The map is updated using:
+
+```bash
+sudo ip netns exec host1 \
+    bpftool map update name config_map \
+    key hex 00 00 00 00 \
+    value hex c0 a8 64 02 1f 90 00 00
+```
+
+### Policy encoding
+
+The IP address:
+
+```text
+192.168.100.2
+```
+
+is represented as:
+
+```text
+c0 a8 64 02
+```
+
+The TCP port:
+
+```text
+8080
+```
+
+is:
+
+```text
+0x1f90
+```
+
+Therefore the configuration value is:
+
+```text
+c0 a8 64 02 1f 90 00 00
+```
+
+The final two bytes are padding corresponding to:
+
+```c
+__u16 pad;
+```
+
+---
+
+# 12. Packet Statistics
+
+The statistics map can be inspected using:
+
+```bash
+sudo ip netns exec host1 \
+    bpftool map dump name stats
+```
+
+The counters are updated whenever packets traverse the eBPF program.
+
+Conceptually:
+
+```text
+S_TOTAL    -> packets seen
+S_TCP      -> IPv4 TCP packets
+S_DROPPED  -> packets matching policy
+S_PASSED   -> packets allowed
+```
+
+**Screenshot — Initial statistics**
+
+> Add screenshot showing the statistics map before generating test traffic.
+
+Suggested filename:
+
+```text
+screenshots/02-initial-stats.png
+```
+
+---
+
+# 13. Connectivity Demonstration
+
+The implementation should be demonstrated with two connectivity cases:
+
+### Case 1 — Allowed traffic
+
+Generate TCP traffic that does **not** match the configured filtering policy.
+
+Expected result:
+
+```text
+Connection succeeds
+        |
+        v
+S_PASSED increases
+```
+
+### Case 2 — Blocked traffic
+
+Generate TCP traffic destined for:
+
+```text
+192.168.100.2:8080
+```
+
+Expected result:
+
+```text
+Connection fails / packet is dropped
+             |
+             v
+       S_DROPPED increases
+```
+
+This demonstrates that the eBPF program is actively processing packets rather than merely being attached to the interface.
+
+---
+
+# 14. Demonstrating the Allowed Case
+
+Run the connectivity test for an allowed destination/port.
+
+Example:
+
+```bash
+# Example only — use the connectivity command appropriate
+# to your topology/application.
+```
+
+Record the result in the terminal.
+
+Expected observation:
+
+```text
+Connection successful
+```
+
+Then inspect the statistics:
+
+```bash
+sudo ip netns exec host1 \
+    bpftool map dump name stats
+```
+
+The important observation is that:
+
+```text
+S_TOTAL
+S_TCP
+S_PASSED
+```
+
+increase appropriately, while the blocked counter does not increase for the allowed traffic.
+
+**Screenshot — Allowed connectivity**
+
+> Add the terminal screenshot showing:
+>
+> 1. The successful connectivity test
+> 2. The corresponding `bpftool map dump name stats` output
+
+Suggested filename:
+
+```text
+screenshots/03-allowed-traffic.png
+```
+
+---
+
+# 15. Demonstrating the Blocked Case
+
+The configured policy is:
+
+```text
+192.168.100.2:8080
+```
+
+Generate TCP traffic towards this destination.
+
+The eBPF program reaches:
+
+```c
+bump(S_DROPPED);
+return TC_ACT_SHOT;
+```
+
+Therefore the packet is discarded at the TC ingress hook.
+
+Expected result:
+
+```text
+Connection attempt
+       |
+       v
+veth-t1 ingress
+       |
+       v
+tenant_filter()
+       |
+       v
+Destination = 192.168.100.2:8080
+       |
+       v
+POLICY MATCH
+       |
+       v
+TC_ACT_SHOT
+       |
+       v
+PACKET DROPPED
+```
+
+**Screenshot — Blocked connectivity**
+
+> Add the terminal screenshot showing the failed/blocked connectivity attempt.
+
+Suggested filename:
+
+```text
+screenshots/04-blocked-traffic.png
+```
+
+---
+
+# 16. Verifying the Drop Counter
+
+After generating blocked traffic:
+
+```bash
+sudo ip netns exec host1 \
+    bpftool map dump name stats
+```
+
+The important change should be an increase in:
+
+```text
+S_DROPPED
+```
+
+For example, the demonstration should show a progression conceptually similar to:
+
+```text
+Before blocked traffic:
+
+S_TOTAL    = X
+S_TCP      = Y
+S_DROPPED  = 0
+S_PASSED   = Z
+```
+
+After blocked traffic:
+
+```text
+S_TOTAL    = X + N
+S_TCP      = Y + N
+S_DROPPED  = N
+S_PASSED   = Z
+```
+
+The exact numbers depend on the number of packets generated by the connectivity test.
+
+**Screenshot — Statistics after filtering**
+
+> Add the final `bpftool map dump name stats` output here.
+
+Suggested filename:
+
+```text
+screenshots/05-final-stats.png
+```
+
+---
+
+
+
+
 
 ## 📋 2. Shell Logs & Verification
 Below are the actual validation logs from the successful communication tests:
